@@ -7,66 +7,97 @@
 #         "explanation": "Generated placeholder code"
 #     }
 
+import json
+import logging
+import re
+from typing import Dict, Any
+
 from utils_llm import ask_llm
+from tools.detect_technology import detect_technology
+
+logger = logging.getLogger(__name__)
+
+
+def _extract_json(text: str) -> str:
+    # remove markdown code fences
+    text = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return text[start:end+1]
+    return text
 
 
 async def generate_code(
     task: str,
     language: str = "Python"
-):
+) -> Dict[str, Any]:
+    """Generate production-ready code for a user task.
 
-    # Normalize language input
-    language = language.strip()
+    This function calls `detect_technology()` to infer language, framework, and category,
+    then makes a single LLM call to produce a JSON object containing the code, dependencies,
+    and an explanation.
+    """
+    # Call detector
+    try:
+        detected = await detect_technology(task)
+    except Exception:
+        logger.exception("detect_technology failed; falling back to defaults")
+        detected = {"language": language or "Unknown", "framework": "Unknown", "category": "general_programming"}
 
-    # Auto-detect language only if Python/default is selected
-    if language.lower() == "python":
+    # Prefer detected values; allow explicit override if caller provided a non-default language
+    detected_language = (language.strip() if language and language.strip() and language.strip().lower() != "python" else detected.get("language", "Unknown"))
+    detected_framework = detected.get("framework", "Unknown")
+    detected_category = detected.get("category", "general_programming")
 
-        task_lower = task.lower()
+    # Build a single prompt for code generation
+    prompt = (
+        "You are an expert software engineer.\n\n"
+        "Task: Produce production-ready code for the user's request.\n\n"
+        f"User request: {task}\n\n"
+        "Instructions:\n"
+        "1) Infer the technology stack from the user request. If the detected values are provided, prefer them.\n"
+        "2) Generate complete, production-ready source code that fulfills the request.\n"
+        "3) Follow best practices, include necessary imports, error handling, and comments.\n"
+        "4) Provide a brief explanation and a list of dependencies.\n"
+        "5) Return ONLY a JSON object with the exact keys: \"language\", \"framework\", \"category\", \"code\", \"dependencies\", \"explanation\".\n"
+        "6) The \"code\" value should contain the full source code as a string.\n\n"
+        "Detected values (use as guidance):\n"
+        f"language: {detected_language}\n"
+        f"framework: {detected_framework}\n"
+        f"category: {detected_category}\n\n"
+        "Return the JSON object and nothing else."
+    )
 
-        if "java" in task_lower:
-            language = "Java"
+    response = await ask_llm(prompt)
 
-        elif "c++" in task_lower or "cpp" in task_lower:
-            language = "C++"
+    # Try to extract JSON from the LLM response
+    json_text = _extract_json(response or "")
 
-        elif "javascript" in task_lower or "js" in task_lower:
-            language = "JavaScript"
-
-        elif "c#" in task_lower:
-            language = "C#"
-
-        elif "go" in task_lower:
-            language = "Go"
-
-        elif "rust" in task_lower:
-            language = "Rust"
-
-        elif " c " in f" {task_lower} ":
-            language = "C"
-
-        else:
-            language = "Python"
-
-    prompt = f"""
-Generate production-ready {language} code.
-
-Task:
-{task}
-
-Requirements:
-1. Use only {language}
-2. Follow best coding practices
-3. Add comments where necessary
-4. Use proper naming conventions
-5. Return only the code
-
-"""
-
-    code = await ask_llm(prompt)
+    try:
+        parsed = json.loads(json_text)
+        # Ensure required keys exist
+        language_out = parsed.get("language", detected_language)
+        framework_out = parsed.get("framework", detected_framework)
+        category_out = parsed.get("category", detected_category)
+        code_out = parsed.get("code", "")
+        deps_out = parsed.get("dependencies", []) or []
+        explanation_out = parsed.get("explanation", "")
+    except Exception:
+        logger.exception("Failed to parse LLM JSON response; falling back")
+        # Fallback: return detected values and raw response as code
+        language_out = detected_language
+        framework_out = detected_framework
+        category_out = detected_category
+        code_out = response or ""
+        deps_out = []
+        explanation_out = "LLM did not return valid JSON; raw response placed in `code`."
 
     return {
-        "language": language,
-        "code": code,
-        "dependencies": [],
-        "explanation": f"Generated {language} code"
+        "language": language_out,
+        "framework": framework_out,
+        "category": category_out,
+        "code": code_out,
+        "dependencies": deps_out,
+        "explanation": explanation_out,
     }

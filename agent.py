@@ -252,7 +252,10 @@ async def run_agent(query: str):
             logger.info(
                 f"request_id={request_id} "
                 f"session_id={session_id} "
-                f"tool_selected=generate_code"
+                f"tool_selected=generate_code "
+                f"category={result.get('category', 'Unknown')} "
+                f"language={result.get('language', 'Unknown')} "
+                f"framework={result.get('framework', 'Unknown')}"
             )
 
             evaluation = await evaluate_response(
@@ -268,6 +271,9 @@ async def run_agent(query: str):
                 f"request_id={request_id} "
                 f"session_id={session_id} "
                 f"tool=generate_code "
+                f"category={result.get('category', 'Unknown')} "
+                f"language={result.get('language', 'Unknown')} "
+                f"framework={result.get('framework', 'Unknown')} "
                 f"status=SUCCESS "
                 f"execution_time={duration}s"
             )

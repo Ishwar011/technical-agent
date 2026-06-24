@@ -1,0 +1,11 @@
+model KPI {
+  id String
+  title String
+  progressPercent Int
+}
+
+model User {
+  id String
+  name String
+  email String
+}

@@ -122,7 +122,8 @@ async def agent_api(request: TechnicalRequest):
     )
 
     result = await run_agent(
-        request.query
+        request.query,
+        request.code
     )
 
     logger.info(

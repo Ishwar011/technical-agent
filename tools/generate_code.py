@@ -16,18 +16,12 @@ from typing import Dict, Any
 
 from utils_llm import ask_llm
 from tools.detect_technology import detect_technology
+from tools.llm_parse import parse_llm_json, ParseError
 
 logger = logging.getLogger(__name__)
 
 
-def _extract_json(text: str) -> str:
-    # remove markdown code fences
-    text = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        return text[start:end+1]
-    return text
+# legacy extraction removed; using tools.llm_parse.parse_llm_json
 
 
 async def generate_code(
@@ -93,11 +87,57 @@ async def generate_code(
 
         response = await ask_llm(prompt)
 
-        # Try to extract JSON from the LLM response
-        json_text = _extract_json(response or "")
+        logger.info("RAW LLM RESPONSE")
+        logger.info(response)
 
+        parsed = None
         try:
-            parsed = json.loads(json_text)
+            parsed = parse_llm_json(response or "")
+        except ParseError:
+            logger.warning("Initial LLM response failed JSON parse; retrying once")
+            retry_prompt = f"""
+            The previous response was not valid JSON.
+
+            Please regenerate the response.
+
+            Original Task:
+            {task}
+
+            Detected Language:
+            {detected_language}
+
+            Detected Framework:
+            {detected_framework}
+
+            Detected Category:
+            {detected_category}
+
+            Return ONLY valid JSON.
+
+            Schema:
+
+            {{
+                "language":"",
+                "framework":"",
+                "category":"",
+                "code":"",
+                "dependencies":[],
+                "explanation":""
+            }}
+
+            Do not use markdown.
+            Do not use triple backticks.
+            Do not add any explanation outside JSON.
+            """
+            response_retry = await ask_llm(retry_prompt)
+            logger.info("RAW LLM RESPONSE (RETRY)")
+            logger.info(response_retry)
+            try:
+                parsed = parse_llm_json(response_retry or "")
+            except ParseError:
+                logger.exception("Failed to parse LLM response after retry; falling back")
+
+        if parsed:
             # Ensure required keys exist
             language_out = parsed.get("language", detected_language)
             framework_out = parsed.get("framework", detected_framework)
@@ -105,8 +145,7 @@ async def generate_code(
             code_out = parsed.get("code", "")
             deps_out = parsed.get("dependencies", []) or []
             explanation_out = parsed.get("explanation", "")
-        except Exception:
-            logger.exception("Failed to parse LLM JSON response; falling back")
+        else:
             # Fallback: return detected values and raw response as code
             language_out = detected_language
             framework_out = detected_framework

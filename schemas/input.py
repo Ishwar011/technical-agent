@@ -7,3 +7,4 @@ class TechnicalRequest(BaseModel):
     language: str = "Python"
     schema_path: str | None = None
     error_context: str | None = None
+    code: str | None = None
